@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Smart Road Speed Detector</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    body, html { height: 100%; margin: 0; }
+    #map { height: 100%; }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map').setView([13.0827, 80.2707], 13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+let marker;
+
+// Reverse Geocode
+async function reverseGeocode(lat, lon) {
+    const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=jsonv2&addressdetails=1`;
+    const res = await fetch(url, { headers: { "User-Agent": "smart-speed-app-sanjai" } });
+    return await res.json();
+}
+
+// Get road type
+async function getRoadType(lat, lon) {
+    const url = `https://overpass-api.de/api/interpreter?data=
+        [out:json];
+        way(around:20,${lat},${lon})["highway"];
+        out tags;`;
+    const res = await fetch(url);
+    const json = await res.json();
+    if (json.elements.length > 0) return json.elements[0].tags.highway;
+    return "unknown";
+}
+
+// Assign speed by type
+function autoSpeedByType(type) {
+    const speeds = {
+        motorway: 100, trunk: 100, primary: 80, secondary: 60, tertiary: 50,
+        unclassified: 40, residential: 30, service: 20, living_street: 10, footway: 5, path: 5
+    };
+    return speeds[type] || 10;
+}
+
+// On map click
+map.on('click', async (e) => {
+    const lat = e.latlng.lat;
+    const lon = e.latlng.lng;
+
+    if (marker) marker.remove();
+    marker = L.marker([lat, lon]).addTo(map);
+
+    const addressData = await reverseGeocode(lat, lon);
+    const roadType = await getRoadType(lat, lon);
+    const roadName = addressData.address.road || "Unknown Road";
+    const autoSpeed = autoSpeedByType(roadType);
+
+    marker.bindPopup(
+        `<b>Coordinates:</b> ${lat.toFixed(6)}, ${lon.toFixed(6)}<br>
+         <b>Road:</b> ${roadName}<br>
+         <b>Road Type:</b> ${roadType}<br>
+         <b>Auto Speed Limit:</b> ${autoSpeed} km/h`
+    ).openPopup();
+
+    // Send to Python server
+    fetch("http://127.0.0.1:5000/speed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            lat: lat,
+            lon: lon,
+            road: roadName,
+            road_type: roadType,
+            speed: autoSpeed
+        })
+    })
+    .then(res => res.json())
+    .then(data => console.log("Server response:", data))
+    .catch(err => console.log("Server error:", err));
+});
+</script>
+
+</body>
+</html>
